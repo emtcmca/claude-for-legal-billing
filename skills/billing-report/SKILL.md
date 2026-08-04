@@ -16,6 +16,10 @@ Attorney or billing manager wants a broad view of billing activity — not a sin
 
 ## Instructions
 
+**Preflight - read `/billing-legal:billing-guardrails` first.** It carries the approval gate,
+the append-only record rule, UTBMS field discipline, and the boundary on what this plugin
+records rather than decides. Where it conflicts with the steps below, the stricter rule wins.
+
 ### 1. Read config
 
 Read `~/.claude/plugins/config/claude-for-legal/billing/CLAUDE.md`. Get `billing_data_path`. Check for placeholders.
@@ -50,7 +54,7 @@ Show all unbilled time (status `pending` or `approved`) across all clients and a
 |---|---|---|---|---|---|
 | Acme Corp | $15,000 | $6,400 | $840 | $7,240 | 48% |
 
-⚠ [Client] — [pct]% of budget used (show clients ≥ 75%)
+⚠ [Client] — [pct]% of budget used (show clients at or above the configured **Budget warning threshold**, default 75)
 ```
 
 ---

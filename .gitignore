@@ -1,6 +1,16 @@
 # Claude Code local settings — machine-specific, never commit
 .claude/
 
+# Root CLAUDE.md — never commit.
+# A local session-state tool writes a managed block here. That content is machine
+# and session specific and must not reach a public repo or a pull request.
+# It is also why `claude plugin validate --strict` may warn locally: a root
+# CLAUDE.md "is not loaded as project context". The plugin deliberately ships its
+# guardrails as skills/billing-guardrails/SKILL.md instead, and the published
+# plugin has no root CLAUDE.md, so validation is clean everywhere but a working
+# copy that has one.
+/CLAUDE.md
+
 # User billing data — never commit real billing data to source control
 # These paths are in the config directory (~/.claude/plugins/config/), not this repo,
 # but adding as a safeguard in case someone copies data files here.

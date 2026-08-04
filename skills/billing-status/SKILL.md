@@ -16,6 +16,10 @@ Manually (`/billing-legal:billing-status`), or triggered by the Stop hook at end
 
 ## Instructions
 
+**Preflight - read `/billing-legal:billing-guardrails` first.** It carries the approval gate,
+the append-only record rule, UTBMS field discipline, and the boundary on what this plugin
+records rather than decides. Where it conflicts with the steps below, the stricter rule wins.
+
 ### 1. Read config
 
 Read `~/.claude/plugins/config/claude-for-legal/billing/CLAUDE.md`. If it has `[PLACEHOLDER]` values, say: "Billing setup isn't complete yet. Run `/billing-legal:cold-start-interview` first." Stop.
@@ -53,10 +57,30 @@ When triggered with `--session-end`:
 
 Read `[billing_data_path]/time-register.yaml`.
 
+**Read the register through the validator, not by hand.** Run:
+
+```
+powershell -NoProfile -NonInteractive -File "[billing_data_path]/scripts/register-read.ps1" -Client [client-slug]
+```
+
+It resolves the data path from config, confirms the register exists, parses every entry, checks
+that each `amount` equals `hours x rate`, and emits JSON with per-status totals. **Use its numbers.
+Do not recompute them and do not carry figures forward from earlier in the conversation.**
+
+- Exit `2`: the register is absent. Stop, report the path it printed, write nothing.
+- Exit `3`: it parsed but failed an invariant. Show the `errors` array and stop before any write.
+  A register whose arithmetic does not hold has been edited by something other than this plugin.
+- Exit `4`: config missing or still holds placeholders. Direct to `/billing-legal:cold-start-interview`.
+
+If `scripts/register-read.ps1` is not present, this is an install predating it. Say so, then fall
+back to reading the file directly under the rule below.
+
+If `time-register.yaml` does not exist, STOP. Say: "No time register at `[billing_data_path]/time-register.yaml`. That file is absent, not empty -- billing data may be unsynced, the data path may be wrong, or the file may have been moved. I am not going to report figures I cannot read." Do not create it, do not proceed with zeroes, and do not answer from earlier in the conversation. Absent is a different condition from empty or comment-only, which is the normal state of a fresh install.
+
 Compute:
 - **Today's hours** for the active attorney on the active client (entries with today's date and matching attorney slug)
 - **WIP total** for the active client: sum of `amount` for all entries where `status: pending` or `status: approved` (not yet billed)
-- **Budget status**: read `budget_cap` and `budget_billed` from the client YAML; add WIP to `budget_billed` for the running total; compute percentage.
+- **Budget status**: read `budget_cap` and `budget_billed` from the client YAML; add WIP to `budget_billed` for the running total; compute percentage. Warn when that percentage meets or exceeds **Budget warning threshold** from the config (default 75 if absent). Never hardcode the threshold — the attorney set it at cold-start and can change it with `/billing-legal:customize`.
 - **Today's AI cost**: not tracked per session — show `[not tracked]` unless the session-start hook captures it (future feature)
 
 ### 5. Display the billing panel
@@ -67,9 +91,19 @@ Compute:
 ┌─────────────────────────────────────────────────────────────┐
 │  BILLING  [Client Name]  /  [matter-slug]                   │
 │  Today: [N]h logged   WIP: $[N]   Rate: $[N]/hr             │
-│  Budget: $[billed] of $[cap] ([pct]%)  [warning if ≥ 75%]   │
+│  Budget: $[billed] of $[cap] ([pct]%)  [warn if ≥ [warn]%]  │
 └─────────────────────────────────────────────────────────────┘
 ```
+
+**Label the scopes when they differ.** The three figures on that line are not scoped alike:
+`Today` is the **active attorney's** hours, `WIP` is the **whole client's** unbilled total across
+every attorney, and `Rate` is the active attorney's rate. In a solo practice they coincide. In a
+multi-attorney firm they do not, and read together they look like one coherent statement -- "$137.50
+at $385/hr" when every dollar of that WIP was logged by someone else at $275.
+
+When the client has unbilled entries from more than one attorney, add a line under the panel: "WIP
+includes [N]h from [other attorney name(s)] at their own rates." Never show another attorney's
+dollars beside the active attorney's rate without it.
 
 If there's no budget cap, omit the budget line.
 
@@ -82,7 +116,7 @@ If the client has `arrangement: flat-fee`, show: `[Flat fee matter — time trac
 │  SESSION BILLING  [Client Name]  /  [matter-slug]               │
 │  Session: [actual min] min  →  [rounded]h (6-min increments)    │
 │  [Attorney Name]  ·  $[rate]/hr  →  $[amount]                   │
-│  Budget: $[billed] of $[cap] ([pct]%)  [⚠ if ≥ 75%]            │
+│  Budget: $[billed] of $[cap] ([pct]%)  [⚠ if ≥ [warn]%]        │
 │─────────────────────────────────────────────────────────────────│
 │  Documents touched this session:                                │
 │  · vendor-nda-redline.docx  (edited ×2)                         │
@@ -138,10 +172,14 @@ Wait for the attorney's response:
 
 ### 6. Budget warnings
 
-If budget percentage ≥ 90%:
+Two tiers. `[warn]` is **Budget warning threshold** from the config (default 75 if absent).
+`[critical]` is 90, or `[warn]` when the attorney set `[warn]` above 90 — the critical tier can
+never sit below the warning tier. Read both from config on every run; never hardcode either.
+
+If budget percentage ≥ `[critical]`%:
 > ⛔ Budget: $[billed] of $[cap] — [pct]% used. [Client] is near the ceiling. Consider discussing a revised estimate before logging more time.
 
-If budget percentage ≥ 75% but < 90%:
+If budget percentage ≥ `[warn]`% but < `[critical]`%:
 > ⚠ Budget: $[billed] of $[cap] — [pct]% used. Consider flagging this to the client.
 
 ### 7. After logging (session-end only)

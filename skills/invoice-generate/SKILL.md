@@ -17,6 +17,10 @@ Billing period has closed. Entries have been reviewed and approved via `/billing
 
 ## Instructions
 
+**Preflight - read `/billing-legal:billing-guardrails` first.** It carries the approval gate,
+the append-only record rule, UTBMS field discipline, and the boundary on what this plugin
+records rather than decides. Where it conflicts with the steps below, the stricter rule wins.
+
 ### 1. Read config
 
 Read `~/.claude/plugins/config/claude-for-legal/billing/CLAUDE.md`. Get:
@@ -35,9 +39,33 @@ Parse `$ARGUMENTS`:
 - `--period YYYY-MM` or `--period YYYY-MM to YYYY-MM`: restrict to entries in that month or range (default: all approved entries for the client)
 - `--matter <slug>`: restrict to one matter
 
-If no `client-slug` provided: list clients with approved entries and ask which one.
+If no `client-slug` provided: list clients with approved entries and ask which one. **If that list
+is empty, do not present an empty menu or a question with nothing to choose from.** Say: "No client
+has approved entries ready to invoice. Run `/billing-legal:wip-review` to approve pending time, or
+`/billing-legal:billing-report --wip` to see what is outstanding." Then stop. This is the same
+condition the `<client-slug>` branch reports; both paths end the same way.
 
 ### 3. Load entries and client info
+
+**Read the register through the validator, not by hand.** Run:
+
+```
+powershell -NoProfile -NonInteractive -File "[billing_data_path]/scripts/register-read.ps1" -Client [client-slug]
+```
+
+It resolves the data path from config, confirms the register exists, parses every entry, checks
+that each `amount` equals `hours x rate`, and emits JSON with per-status totals. **Use its numbers.
+Do not recompute them and do not carry figures forward from earlier in the conversation.**
+
+- Exit `2`: the register is absent. Stop, report the path it printed, write nothing.
+- Exit `3`: it parsed but failed an invariant. Show the `errors` array and stop before any write.
+  A register whose arithmetic does not hold has been edited by something other than this plugin.
+- Exit `4`: config missing or still holds placeholders. Direct to `/billing-legal:cold-start-interview`.
+
+If `scripts/register-read.ps1` is not present, this is an install predating it. Say so, then fall
+back to reading the file directly under the rule below.
+
+If `time-register.yaml` does not exist, STOP. Say: "No time register at `[billing_data_path]/time-register.yaml`. That file is absent, not empty -- billing data may be unsynced, the data path may be wrong, or the file may have been moved. I am not going to report figures I cannot read." Do not create it, do not proceed with zeroes, and do not answer from earlier in the conversation. Absent is a different condition from empty or comment-only, which is the normal state of a fresh install.
 
 Read `[billing_data_path]/time-register.yaml`. Filter to:
 - `client: [client-slug]`
@@ -138,8 +166,14 @@ status: issued
 | | Hours | Amount |
 |---|---|---|
 | **Total billable time** | **[Nh]** | **$[total]** |
-[If there were write-downs:]
-| Write-downs (not billed) | [Nh] | ($[written-down-amount]) |
+[If there were write-downs, emit one row per written-down entry and name whose time it was.
+Compute each from that entry's `original_hours - hours` and `original_amount - amount`:]
+| Write-down - [Attorney Name], [date] | [Nh] | ($[amount]) |
+
+A single aggregated "write-downs" row is ambiguous on any invoice with more than one timekeeper.
+The hours figure can also collide with a billed entry's hours -- an invoice showing 0.2h billed
+and 0.2h written down reads as one line item, not two. Name the attorney and the date so the
+client can see whose time was absorbed and against what.
 
 [If retainer:]
 | Retainer on file | | $[retainer_balance] |
